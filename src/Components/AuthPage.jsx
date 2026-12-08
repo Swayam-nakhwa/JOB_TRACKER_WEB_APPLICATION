@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '../context/useAuth'
 import { fieldClass, fieldOk } from '../ui/styles'
+import { getPasswordValidationError } from '../../shared/passwordValidation.js'
 import PageShell from './PageShell'
 
 function AuthPage() {
@@ -32,8 +33,6 @@ function AuthPage() {
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [resendCooldown, setResendCooldown] = useState(0)
-  const [deliveryStatus, setDeliveryStatus] = useState(null)
-  const [devOtpCode, setDevOtpCode] = useState('')
 
   // Technical terms drawer
   const [showTechInfo, setShowTechInfo] = useState(false)
@@ -72,8 +71,9 @@ function AuthPage() {
       setError('Please enter a valid email address.')
       return
     }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.')
+    const passwordError = getPasswordValidationError(password)
+    if (passwordError) {
+      setError(passwordError)
       return
     }
     const res = await registerWithEmail(name, email, password)
@@ -103,19 +103,9 @@ function AuthPage() {
         return
       }
 
-      setDeliveryStatus({
-        deliveredViaRealEmail: res.deliveredViaRealEmail,
-        email: res.email,
-        message: res.message,
-      })
-
-      if (res.otp) {
-        setDevOtpCode(res.otp)
-      }
-
       setResendCooldown(30)
       setOtpStep(2)
-      setSuccessMsg(`A 6-digit verification code has been generated for ${res.email}`)
+      setSuccessMsg(res.message)
     } finally {
       setIsSendingOtp(false)
     }
@@ -146,8 +136,9 @@ function AuthPage() {
     setError('')
     setSuccessMsg('')
 
-    if (newPassword.length < 6) {
-      setError('New password must be at least 6 characters.')
+    const passwordError = getPasswordValidationError(newPassword)
+    if (passwordError) {
+      setError(passwordError)
       return
     }
     if (newPassword !== confirmPassword) {
@@ -165,13 +156,6 @@ function AuthPage() {
     setSuccessMsg('Your password has been reset successfully! You can now sign in.')
     setEmail(forgotEmail)
     setPassword(newPassword)
-  }
-
-  const fillDemoAccount = () => {
-    setEmail('alex.developer@gmail.com')
-    setPassword('password123')
-    setError('')
-    setSuccessMsg('')
   }
 
   const authFieldClass = `${fieldClass} ${fieldOk} bg-slate-950`
@@ -279,7 +263,7 @@ function AuthPage() {
           {activeTab === 'email-signin' && (
             <form onSubmit={handleEmailLogin} className="p-6 space-y-4">
               <div className="rounded-xl border border-sky-500/20 bg-sky-500/5 p-3 text-xs text-sky-200/90 leading-relaxed">
-                🔑 <strong>Local Credentials:</strong> Sign in using your registered email and application password.
+                🔑 Sign in using the email and password you used to register.
               </div>
 
               <div className="space-y-1 text-left">
@@ -345,14 +329,7 @@ function AuthPage() {
                 Sign In & Open Dashboard
               </button>
 
-              <div className="flex flex-col gap-3 pt-2 text-xs sm:flex-row sm:items-center sm:justify-between">
-                <button
-                  type="button"
-                  onClick={fillDemoAccount}
-                  className="min-h-11 text-left font-medium text-slate-400 hover:text-indigo-300 transition-colors sm:min-h-0"
-                >
-                  Auto-fill Demo Account
-                </button>
+              <div className="flex flex-col gap-3 pt-2 text-xs sm:flex-row sm:items-center sm:justify-end">
                 <button
                   type="button"
                   onClick={() => {
@@ -426,7 +403,7 @@ function AuthPage() {
                   autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Min 6 characters (for Job Tracker)"
+                  placeholder="At least 12 characters"
                   className={authFieldClass}
                   required
                 />
@@ -534,9 +511,6 @@ function AuthPage() {
                     >
                       ⚡ Quick test with demo email: <span className="font-mono text-indigo-400">alex.developer@gmail.com</span>
                     </button>
-                    <p className="text-[11px] text-slate-500">
-                      (Want to test with your real email? Switch to <button type="button" onClick={() => { setActiveTab('email-signup'); setError(''); }} className="text-indigo-400 underline font-medium">Sign Up</button> to register it first!)
-                    </p>
                   </div>
                 </form>
               )}
@@ -544,53 +518,6 @@ function AuthPage() {
               {/* STEP 2: Enter & Verify 6-Digit OTP from Email */}
               {otpStep === 2 && (
                 <form onSubmit={handleVerifyOtp} className="space-y-4">
-                  {/* LOCALHOST DEVELOPMENT SIMULATION */}
-                  {devOtpCode && (
-                    <div className="overflow-hidden rounded-2xl border border-indigo-500/30 bg-indigo-950/20 shadow-lg">
-                      <div className="flex items-center justify-between border-b border-indigo-500/20 bg-indigo-900/40 px-3.5 py-2 text-[11px] text-indigo-200">
-                        <div className="flex items-center gap-1.5 font-bold">
-                          <span>📬 Verification Code Notification</span>
-                        </div>
-                        <span className="rounded bg-indigo-500/20 px-2 py-0.5 text-[10px] font-semibold text-indigo-300 border border-indigo-500/30">
-                          Dev Mode
-                        </span>
-                      </div>
-                      <div className="p-3.5 space-y-2.5 text-xs">
-                        <div className="text-[11px] text-slate-300">
-                          <strong>Recipient:</strong> {forgotEmail} <br />
-                          <strong>Subject:</strong> Job Application Tracker - Password Reset Code
-                        </div>
-
-                        {deliveryStatus?.deliveredViaRealEmail && (
-                          <div className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300 border border-emerald-500/20">
-                            <span>✅ Delivered via SMTP to inbox</span>
-                          </div>
-                        )}
-
-                        <div className="flex items-center justify-between rounded-xl bg-slate-950/90 p-3 border border-indigo-500/30">
-                          <div>
-                            <span className="text-[10px] uppercase font-semibold tracking-wider text-slate-400">
-                              Your 6-Digit OTP:
-                            </span>
-                            <div className="font-mono text-2xl font-black tracking-[0.25em] text-emerald-400">
-                              {devOtpCode}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOtpCode(devOtpCode)
-                              setError('')
-                            }}
-                            className="rounded-xl bg-indigo-500/20 border border-indigo-500/40 px-3 py-1.5 text-xs font-bold text-indigo-200 hover:bg-indigo-500/30 transition-all active:scale-95 flex items-center gap-1.5"
-                          >
-                            <span>📋 Auto-fill OTP</span>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
                   <div className="space-y-1.5">
                     <label htmlFor="otp-code" className="text-xs font-semibold text-slate-300">
                       Enter 6-Digit Code from Your Email
@@ -658,7 +585,7 @@ function AuthPage() {
                       autoComplete="new-password"
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Min 6 characters"
+                      placeholder="At least 12 characters"
                       className={authFieldClass}
                       required
                     />
@@ -750,14 +677,14 @@ function AuthPage() {
             <div className="rounded-xl border border-emerald-500/20 bg-emerald-950/20 p-3">
               <span className="font-semibold text-emerald-300">1. Out-of-Band Authentication (OOBA)</span>
               <p className="mt-1 text-emerald-100/90 leading-relaxed text-[11px]">
-                The OTP is sent through a separate, private communication channel (the user&apos;s real email inbox). The browser UI <strong>must never</strong> display the code; otherwise, an unauthorized visitor knowing someone&apos;s email could read the code on-screen and hijack their account.
+                The OTP is sent through the user&apos;s email inbox and is never returned by the API or shown in the browser. The server stores only a hash of the code, and each code expires after 10 minutes and can reset a password only once.
               </p>
             </div>
 
             <div className="rounded-xl border border-indigo-500/20 bg-indigo-950/20 p-3">
               <span className="font-semibold text-indigo-300">2. Real Email Dispatch</span>
               <p className="mt-1 text-indigo-200/90 leading-relaxed text-[11px]">
-                Real emails are dispatched using <strong>SMTP</strong> (e.g. Gmail SMTP via Nodemailer) or email services like <strong>EmailJS</strong> and <strong>Resend</strong>. In local development, if SMTP credentials are not yet saved to <code>.env</code>, the server logs the dispatch in the developer&apos;s private terminal.
+                Password reset requires configured SMTP credentials (for example, Gmail SMTP via Nodemailer). If email delivery is unavailable, the reset request fails safely; verification codes are never logged or returned to the browser.
               </p>
             </div>
           </div>

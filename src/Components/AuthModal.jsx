@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useAuth } from '../context/useAuth'
+import { getPasswordValidationError } from '../../shared/passwordValidation.js'
 
 function AuthModal() {
   const {
@@ -21,7 +22,7 @@ function AuthModal() {
 
   if (!isAuthModalOpen) return null
 
-  const handleEmailLogin = (e) => {
+  const handleEmailLogin = async (e) => {
     e.preventDefault()
     setError('')
 
@@ -30,13 +31,13 @@ function AuthModal() {
       return
     }
 
-    const res = loginWithEmail(email, password)
+    const res = await loginWithEmail(email, password)
     if (!res.success) {
       setError(res.error)
     }
   }
 
-  const handleEmailRegister = (e) => {
+  const handleEmailRegister = async (e) => {
     e.preventDefault()
     setError('')
 
@@ -48,37 +49,16 @@ function AuthModal() {
       setError('Please enter a valid email address.')
       return
     }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.')
+    const passwordError = getPasswordValidationError(password)
+    if (passwordError) {
+      setError(passwordError)
       return
     }
 
-    const res = registerWithEmail(name, email, password)
+    const res = await registerWithEmail(name, email, password)
     if (!res.success) {
       setError(res.error)
     }
-  }
-
-  const handleCustomGoogleSubmit = (e) => {
-    e.preventDefault()
-    if (!customGmail.trim()) {
-      setError('Please enter your Gmail address.')
-      return
-    }
-    const cleanEmail = customGmail.trim().toLowerCase()
-    const finalEmail = cleanEmail.includes('@') ? cleanEmail : `${cleanEmail}@gmail.com`
-
-    loginWithGoogle({
-      id: `google_${Date.now()}`,
-      name: customName.trim() || finalEmail.split('@')[0],
-      email: finalEmail,
-    })
-  }
-
-  const fillDemoAccount = () => {
-    setEmail('alex.developer@gmail.com')
-    setPassword('password123')
-    setError('')
   }
 
   return (
@@ -206,13 +186,6 @@ function AuthModal() {
             <div className="flex items-center justify-between pt-2 text-xs">
               <button
                 type="button"
-                onClick={fillDemoAccount}
-                className="font-medium text-slate-400 hover:text-indigo-300 transition-colors"
-              >
-                ⚡ Use Pre-filled Demo Account
-              </button>
-              <button
-                type="button"
                 onClick={() => {
                   setActiveTab('email-register')
                   setError('')
@@ -271,7 +244,7 @@ function AuthModal() {
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Min 6 characters (for this app only)"
+                placeholder="At least 12 characters"
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
                 required
               />
@@ -347,7 +320,7 @@ function AuthModal() {
             </div>
 
             <button
-              onClick={() => setActiveTab('google')}
+              onClick={() => setActiveTab('email-login')}
               className="w-full rounded-xl bg-slate-800 py-2.5 font-semibold text-slate-200 hover:bg-slate-700 transition-colors"
             >
               Back to Sign In

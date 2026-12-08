@@ -26,12 +26,14 @@ npm run dev
 
 ## 🔐 Security & Architecture
 
-1. **Bcrypt Password Hashing**: Passwords are salted and hashed using `bcryptjs` with 10 salt rounds before being stored. Plaintext passwords are never saved.
-2. **JWT Authentication**: Users receive a signed JSON Web Token upon registration/login, which is verified via `authMiddleware` for all protected `/api/jobs` routes.
+1. **Bcrypt Password Hashing**: Passwords are hashed using `bcryptjs` with 10 salt rounds before being stored. New registrations and password resets require at least 12 characters and are limited to bcrypt's 72-byte input limit. Existing accounts can continue to sign in.
+2. **JWT Authentication**: Users receive a signed JSON Web Token upon registration/login, which is verified via `authMiddleware` for all protected `/api/jobs` routes. `JWT_SECRET` is required; the server has no built-in fallback secret.
 3. **Multi-User Data Isolation**: Every job application in MongoDB is indexed and tied to the authenticated user's ID (`userId`). Users can only access, modify, or delete their own applications.
 4. **Resilient MongoDB + Fallback**:
    - If `MONGODB_URI` is supplied in `.env`, the server automatically connects to MongoDB Atlas or local MongoDB.
    - If no MongoDB URI is supplied during local development, the server uses a local JSON fallback. Production requires MongoDB to avoid losing data when the hosting instance restarts.
+5. **Password-Reset OTP Protection**: OTPs are generated with a cryptographically secure random number generator, stored only as HMAC-SHA-256 hashes keyed with the JWT secret, expire after 10 minutes, are consumed once on password reset, and are never logged or returned by the API. Password reset requires Gmail SMTP settings (`GMAIL_USER` and `GMAIL_APP_PASSWORD`); without them, the endpoint fails closed.
+6. **Authentication Rate Limits**: Registration, login, password-reset requests, OTP verification, and password reset have per-IP request limits. The in-memory limiter is per running serverless instance; use a shared rate-limit store for stronger limits across multiple instances.
 
 ---
 
@@ -51,7 +53,7 @@ MONGODB_URI=
 # JWT Secret for Signing User Authentication Tokens
 JWT_SECRET=replace-with-a-long-random-secret
 
-# Optional: Real Gmail SMTP for Password Reset OTP Emails
+# Required only if enabling password-reset emails
 GMAIL_USER=
 GMAIL_APP_PASSWORD=
 ```
@@ -86,10 +88,16 @@ The repository includes a `vercel.json` configuration. Vercel builds and serves 
 1. Sign up or log in to [Vercel](https://vercel.com/signup), then choose **Add New → Project** and import this GitHub repository.
 2. Keep the project root directory as the repository root. Vercel uses the included build configuration; Node.js 22.12 or later is required.
 3. Create a MongoDB database using MongoDB Atlas or another hosted MongoDB provider. In the Vercel project **Settings → Environment Variables**, add `MONGODB_URI` and `JWT_SECRET`.
-4. Add `NODE_ENV` with value `production`. Optionally add `GMAIL_USER` and `GMAIL_APP_PASSWORD` to enable password-reset emails.
+4. Vercel sets `NODE_ENV=production` for production deployments. Add `GMAIL_USER` and `GMAIL_APP_PASSWORD` if you want password-reset emails; without them, registration, login, and job tracking still work, but password reset is disabled.
 5. Deploy, then open the assigned domain and check `/api/health`. Register a test account and refresh a nested app route to verify the frontend and API.
 
 Do not set `PORT` on Vercel or use the local JSON database for production: serverless instances are temporary. Production API requests require a reachable MongoDB database and a unique `JWT_SECRET`; without either, the API will return an error rather than silently use temporary storage.
+
+Run the automated security and API regression tests locally with:
+
+```bash
+npm test
+```
 
 ## 📦 API Endpoints
 

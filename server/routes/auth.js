@@ -1,10 +1,20 @@
 import express from 'express'
 import bcrypt from 'bcryptjs'
 import nodemailer from 'nodemailer'
+import process from 'node:process'
+import { getPasswordValidationError } from '../../shared/passwordValidation.js'
 import { User } from '../models/User.js'
 import { Otp } from '../models/Otp.js'
 import { getIsMongoConnected, fallbackStore } from '../db.js'
 import { authMiddleware, generateToken } from '../middleware/auth.js'
+import {
+  forgotPasswordRateLimit,
+  loginRateLimit,
+  otpVerificationRateLimit,
+  passwordResetRateLimit,
+  registrationRateLimit,
+} from '../middleware/rateLimits.js'
+import { generateOtp, hashOtp } from '../utils/otp.js'
 
 const router = express.Router()
 
@@ -21,18 +31,19 @@ function sanitizeUser(user) {
 }
 
 // ── REGISTER (with bcrypt hashing) ───────────────────────────────────
-router.post('/register', async (req, res) => {
+router.post('/register', registrationRateLimit, async (req, res) => {
   try {
-    const { name, email, password } = req.body
+    const { name, email, password } = req.body ?? {}
 
-    if (!name || !name.trim()) {
+    if (typeof name !== 'string' || !name.trim()) {
       return res.status(400).json({ success: false, error: 'Full name is required.' })
     }
-    if (!email || !email.includes('@')) {
+    if (typeof email !== 'string' || !email.includes('@')) {
       return res.status(400).json({ success: false, error: 'A valid email address is required.' })
     }
-    if (!password || password.length < 6) {
-      return res.status(400).json({ success: false, error: 'Password must be at least 6 characters long.' })
+    const passwordError = getPasswordValidationError(password)
+    if (passwordError) {
+      return res.status(400).json({ success: false, error: passwordError })
     }
 
     const cleanEmail = email.trim().toLowerCase()
@@ -94,11 +105,11 @@ router.post('/register', async (req, res) => {
 })
 
 // ── LOGIN (with bcrypt comparison) ──────────────────────────────────
-router.post('/login', async (req, res) => {
+router.post('/login', loginRateLimit, async (req, res) => {
   try {
-    const { email, password } = req.body
+    const { email, password } = req.body ?? {}
 
-    if (!email || !password) {
+    if (typeof email !== 'string' || !email || typeof password !== 'string' || !password) {
       return res.status(400).json({ success: false, error: 'Email and password are required.' })
     }
 
@@ -163,14 +174,23 @@ router.get('/me', authMiddleware, async (req, res) => {
 })
 
 // ── FORGOT PASSWORD (generate OTP & dispatch) ──────────────────────
-router.post('/forgot-password', async (req, res) => {
+router.post('/forgot-password', forgotPasswordRateLimit, async (req, res) => {
   try {
-    const { email } = req.body
-    if (!email || !email.includes('@')) {
+    const { email } = req.body ?? {}
+    if (typeof email !== 'string' || !email.includes('@')) {
       return res.status(400).json({ success: false, error: 'Valid email is required.' })
     }
 
     const cleanEmail = email.trim().toLowerCase()
+    const gmailUser = process.env.GMAIL_USER
+    const gmailPass = process.env.GMAIL_APP_PASSWORD
+
+    if (!gmailUser || !gmailPass) {
+      return res.status(503).json({
+        success: false,
+        error: 'Password reset email is not configured. Please contact the site administrator.',
+      })
+    }
 
     let userExists = false
     if (getIsMongoConnected()) {
@@ -180,69 +200,63 @@ router.post('/forgot-password', async (req, res) => {
       userExists = users.some((u) => u.email.toLowerCase() === cleanEmail)
     }
 
+    const message = 'If an account exists for this email, a verification code has been sent.'
     if (!userExists) {
-      return res.status(404).json({
-        success: false,
-        error: 'No account registered with this email address. Please register an account first.',
+      return res.json({
+        success: true,
+        email: cleanEmail,
+        deliveredViaRealEmail: true,
+        message,
       })
     }
 
-    // Generate random 6-digit OTP
-    const otp = Math.floor(100000 + Math.random() * 900000).toString()
+    const otp = generateOtp()
+    const otpHash = hashOtp(otp)
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000) // 10 minutes
+
+    try {
+      const transporter = nodemailer.createTransport({
+        service: 'gmail',
+        auth: { user: gmailUser, pass: gmailPass },
+      })
+
+      await transporter.sendMail({
+        from: `"Job Application Tracker" <${gmailUser}>`,
+        to: cleanEmail,
+        subject: 'Your Password Reset Verification Code (OTP)',
+        html: `
+          <div style="font-family: Arial, sans-serif; max-width: 500px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
+            <h2 style="color: #4f46e5; margin-bottom: 12px;">Password Reset Verification</h2>
+            <p>You requested to reset your password. Use the verification code below:</p>
+            <div style="font-size: 32px; font-weight: bold; letter-spacing: 6px; color: #059669; padding: 16px 0; font-family: monospace;">
+              ${otp}
+            </div>
+            <p style="color: #64748b; font-size: 12px;">This code will expire in 10 minutes. If you did not request this, you can ignore this email.</p>
+          </div>
+        `,
+      })
+    } catch (mailErr) {
+      console.error('SMTP dispatch failed:', mailErr.message)
+      return res.status(503).json({
+        success: false,
+        error: 'Could not send the verification email. Please try again later.',
+      })
+    }
 
     if (getIsMongoConnected()) {
       await Otp.deleteMany({ email: cleanEmail })
-      await Otp.create({ email: cleanEmail, otp, expiresAt })
+      await Otp.create({ email: cleanEmail, otpHash, expiresAt })
     } else {
       const otps = fallbackStore.getOtps().filter((o) => o.email !== cleanEmail)
-      otps.push({ email: cleanEmail, otp, expiresAt: expiresAt.toISOString() })
+      otps.push({ email: cleanEmail, otpHash, expiresAt: expiresAt.toISOString() })
       fallbackStore.saveOtps(otps)
     }
 
-    // Attempt real email delivery via Nodemailer if SMTP configured
-    const gmailUser = process.env.GMAIL_USER
-    const gmailPass = process.env.GMAIL_APP_PASSWORD
-
-    let deliveredViaRealEmail = false
-    if (gmailUser && gmailPass) {
-      try {
-        const transporter = nodemailer.createTransport({
-          service: 'gmail',
-          auth: { user: gmailUser, pass: gmailPass },
-        })
-
-        await transporter.sendMail({
-          from: `"Job Application Tracker" <${gmailUser}>`,
-          to: cleanEmail,
-          subject: 'Your Password Reset Verification Code (OTP)',
-          html: `
-            <div style="font-family: Arial, sans-serif; max-width: 500px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
-              <h2 style="color: #4f46e5; margin-bottom: 12px;">Password Reset Verification</h2>
-              <p>You requested to reset your password. Use the verification code below:</p>
-              <div style="font-size: 32px; font-weight: bold; letter-spacing: 6px; color: #059669; padding: 16px 0; font-family: monospace;">
-                ${otp}
-              </div>
-              <p style="color: #64748b; font-size: 12px;">This code will expire in 10 minutes. If you did not request this, you can ignore this email.</p>
-            </div>
-          `,
-        })
-        deliveredViaRealEmail = true
-      } catch (mailErr) {
-        console.warn('SMTP dispatch failed:', mailErr.message)
-      }
-    }
-
-    console.log(`\n📬 [OTP DISPATCH] Recipient: ${cleanEmail} | 6-Digit Code: ${otp}\n`)
-
     return res.json({
       success: true,
-      deliveredViaRealEmail,
       email: cleanEmail,
-      otp: deliveredViaRealEmail ? undefined : otp, // Provide in dev response if no SMTP configured
-      message: deliveredViaRealEmail
-        ? `Verification code dispatched to ${cleanEmail}. Please check your inbox.`
-        : `Verification code generated for ${cleanEmail}.`,
+      deliveredViaRealEmail: true,
+      message,
     })
   } catch (err) {
     console.error('Forgot password error:', err)
@@ -251,28 +265,32 @@ router.post('/forgot-password', async (req, res) => {
 })
 
 // ── VERIFY OTP ─────────────────────────────────────────────────────
-router.post('/verify-otp', async (req, res) => {
+router.post('/verify-otp', otpVerificationRateLimit, async (req, res) => {
   try {
-    const { email, otp } = req.body
-    if (!email || !otp) {
+    const { email, otp } = req.body ?? {}
+    if (typeof email !== 'string' || !email || typeof otp !== 'string' || !/^\d{6}$/.test(otp)) {
       return res.status(400).json({ success: false, error: 'Email and OTP code are required.' })
     }
 
     const cleanEmail = email.trim().toLowerCase()
     const cleanOtp = otp.toString().trim()
+    const otpHash = hashOtp(cleanOtp)
+    const now = new Date()
 
     let record = null
     if (getIsMongoConnected()) {
-      record = await Otp.findOne({ email: cleanEmail, otp: cleanOtp })
-      if (!record || new Date() > new Date(record.expiresAt)) {
-        return res.status(400).json({ success: false, error: 'Invalid or expired verification code.' })
-      }
+      record = await Otp.findOne({ email: cleanEmail, otpHash, expiresAt: { $gt: now } })
     } else {
       const otps = fallbackStore.getOtps()
-      record = otps.find((o) => o.email === cleanEmail && o.otp === cleanOtp)
-      if (!record || new Date() > new Date(record.expiresAt)) {
-        return res.status(400).json({ success: false, error: 'Invalid or expired verification code.' })
-      }
+      record = otps.find((o) =>
+        o.email === cleanEmail &&
+        o.otpHash === otpHash &&
+        new Date(o.expiresAt) > now
+      )
+    }
+
+    if (!record) {
+      return res.status(400).json({ success: false, error: 'Invalid or expired verification code.' })
     }
 
     return res.json({ success: true, message: 'Code verified successfully.' })
@@ -283,48 +301,57 @@ router.post('/verify-otp', async (req, res) => {
 })
 
 // ── RESET PASSWORD (with bcrypt hashing) ───────────────────────────
-router.post('/reset-password', async (req, res) => {
+router.post('/reset-password', passwordResetRateLimit, async (req, res) => {
   try {
-    const { email, otp, newPassword } = req.body
-    if (!email || !otp || !newPassword) {
+    const { email, otp, newPassword } = req.body ?? {}
+    if (typeof email !== 'string' || !email ||
+      typeof otp !== 'string' || !/^\d{6}$/.test(otp) ||
+      typeof newPassword !== 'string') {
       return res.status(400).json({ success: false, error: 'Email, OTP, and new password are required.' })
     }
-    if (newPassword.length < 6) {
-      return res.status(400).json({ success: false, error: 'New password must be at least 6 characters.' })
+    const passwordError = getPasswordValidationError(newPassword)
+    if (passwordError) {
+      return res.status(400).json({ success: false, error: passwordError })
     }
 
     const cleanEmail = email.trim().toLowerCase()
     const cleanOtp = otp.toString().trim()
+    const otpHash = hashOtp(cleanOtp)
+    const now = new Date()
 
-    // Validate OTP
     if (getIsMongoConnected()) {
-      const record = await Otp.findOne({ email: cleanEmail, otp: cleanOtp })
-      if (!record || new Date() > new Date(record.expiresAt)) {
+      const record = await Otp.findOneAndDelete({
+        email: cleanEmail,
+        otpHash,
+        expiresAt: { $gt: now },
+      })
+      if (!record) {
         return res.status(400).json({ success: false, error: 'Invalid or expired verification code.' })
       }
-      await Otp.deleteMany({ email: cleanEmail })
+
+      const result = await User.updateOne({ email: cleanEmail }, { $set: { password: await bcrypt.hash(newPassword, 10) } })
+      if (!result.matchedCount) {
+        return res.status(404).json({ success: false, error: 'User account not found.' })
+      }
     } else {
       const otps = fallbackStore.getOtps()
-      const record = otps.find((o) => o.email === cleanEmail && o.otp === cleanOtp)
-      if (!record || new Date() > new Date(record.expiresAt)) {
+      const recordIndex = otps.findIndex((o) =>
+        o.email === cleanEmail &&
+        o.otpHash === otpHash &&
+        new Date(o.expiresAt) > now
+      )
+      if (recordIndex === -1) {
         return res.status(400).json({ success: false, error: 'Invalid or expired verification code.' })
       }
-      fallbackStore.saveOtps(otps.filter((o) => o.email !== cleanEmail))
-    }
-
-    // Hash new password with bcrypt
-    const salt = await bcrypt.genSalt(10)
-    const hashedPassword = await bcrypt.hash(newPassword, salt)
-
-    if (getIsMongoConnected()) {
-      await User.updateOne({ email: cleanEmail }, { $set: { password: hashedPassword } })
-    } else {
+      otps.splice(recordIndex, 1)
+      fallbackStore.saveOtps(otps)
       const users = fallbackStore.getUsers()
       const user = users.find((u) => u.email.toLowerCase() === cleanEmail)
-      if (user) {
-        user.password = hashedPassword
-        fallbackStore.saveUsers(users)
+      if (!user) {
+        return res.status(404).json({ success: false, error: 'User account not found.' })
       }
+      user.password = await bcrypt.hash(newPassword, 10)
+      fallbackStore.saveUsers(users)
     }
 
     return res.json({ success: true, message: 'Password has been reset successfully.' })

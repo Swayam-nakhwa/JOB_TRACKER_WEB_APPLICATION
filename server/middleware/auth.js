@@ -1,6 +1,13 @@
 import jwt from 'jsonwebtoken'
+import process from 'node:process'
 
-const JWT_SECRET = process.env.JWT_SECRET || 'job-tracker-production-secret-key-2026'
+export function getJwtSecret() {
+  const secret = process.env.JWT_SECRET
+  if (!secret || !secret.trim()) {
+    throw new Error('JWT_SECRET must be configured before authentication can be used.')
+  }
+  return secret
+}
 
 export function authMiddleware(req, res, next) {
   const authHeader = req.headers.authorization
@@ -9,12 +16,19 @@ export function authMiddleware(req, res, next) {
   }
 
   const token = authHeader.split(' ')[1]
+  let secret
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET)
+    secret = getJwtSecret()
+  } catch (err) {
+    return next(err)
+  }
+
+  try {
+    const decoded = jwt.verify(token, secret)
     req.user = decoded
     next()
-  } catch (err) {
+  } catch {
     return res.status(401).json({ success: false, error: 'Invalid or expired session token. Please sign in again.' })
   }
 }
@@ -26,7 +40,7 @@ export function generateToken(user) {
       email: user.email,
       name: user.name,
     },
-    JWT_SECRET,
+    getJwtSecret(),
     { expiresIn: '7d' }
   )
 }

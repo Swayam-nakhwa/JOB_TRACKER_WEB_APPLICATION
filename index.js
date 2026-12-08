@@ -7,16 +7,23 @@ import { fileURLToPath } from 'node:url'
 import { connectDB, getIsMongoConnected } from './server/db.js'
 import authRoutes from './server/routes/auth.js'
 import jobsRoutes from './server/routes/jobs.js'
+import { getJwtSecret } from './server/middleware/auth.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
+
+if (process.env.VERCEL) {
+  app.set('trust proxy', 1)
+}
 
 app.use(cors())
 app.use(express.json())
 
 app.use('/api', async (req, res, next) => {
-  if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
-    return next(new Error('JWT_SECRET must be configured in production.'))
+  try {
+    getJwtSecret()
+  } catch (err) {
+    return next(err)
   }
 
   try {

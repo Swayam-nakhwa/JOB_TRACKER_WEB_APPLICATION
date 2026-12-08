@@ -56,8 +56,18 @@ function JobToolbar({
             placeholder="Company, position, or URL…"
             autoComplete="off"
             aria-label="Search applications by company, position, or URL"
-            className={`${fieldClass} ${fieldOk} pl-9`}
+            className={`${fieldClass} ${fieldOk} pl-9 pr-10`}
           />
+          {search && (
+            <button
+              type="button"
+              onClick={onResetSearch}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs text-slate-300 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+              aria-label="Clear search"
+            >
+              Clear
+            </button>
+          )}
         </div>
       </div>
 

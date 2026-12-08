@@ -99,7 +99,6 @@ export function AuthProvider({ children }) {
     return {
       success: true,
       email: res.email,
-      otp: res.otp, // Dev OTP code provided when SMTP is not configured
       deliveredViaRealEmail: res.deliveredViaRealEmail,
       message: res.message,
     }

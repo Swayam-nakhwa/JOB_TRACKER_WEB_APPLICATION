@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { STATUSES, STATUS_STYLES } from '../constants'
-import { fieldClass, fieldOk } from '../ui/styles'
+import { fieldOk } from '../ui/styles'
 
 /**
  * JobCard — a single job application card.
@@ -134,7 +134,15 @@ const JobCard = memo(function JobCard({ job, onStatusChange, onEdit, onAskDelete
  * JobCardList — renders the responsive grid of JobCard items,
  * or an empty-state message when there are no matching results.
  */
-function JobCardList({ jobs, totalCount, onStatusChange, onEdit, onAskDelete }) {
+function JobCardList({ jobs, totalCount, isLoading, onStatusChange, onEdit, onAskDelete }) {
+  if (isLoading) {
+    return (
+      <p className="rounded-2xl border border-white/10 bg-white/5 px-4 py-12 text-center text-sm text-slate-300" role="status">
+        Loading your applications…
+      </p>
+    )
+  }
+
   // Empty state
   if (jobs.length === 0) {
     return (

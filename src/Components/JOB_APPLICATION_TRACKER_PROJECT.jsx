@@ -58,13 +58,12 @@ function JobTracker({ userId }) {
   const [statusFilter, setStatusFilter] = useState('All')
   const [sortBy, setSortBy]             = useState('newest')
   const [jobToDelete, setJobToDelete]   = useState(null)
-  const [isLoading, setIsLoading]       = useState(false)
+  const [isLoading, setIsLoading]       = useState(true)
   const [operationError, setOperationError] = useState('')
 
   // ── Sync with Backend on Mount ──────────────────────────────────────────
   useEffect(() => {
     let cancelled = false
-    setIsLoading(true)
 
     apiRequest('/api/jobs')
       .then(async (res) => {
@@ -284,10 +283,10 @@ function JobTracker({ userId }) {
       {/* Job cards list */}
       <JobCardList
         jobs={visibleJobs}
-        totalJobCount={jobs.length}
-        activeFilter={statusFilter}
+        totalCount={jobs.length}
+        isLoading={isLoading}
         onEdit={handleStartEdit}
-        onDelete={(job) => setJobToDelete(job)}
+        onAskDelete={(job) => setJobToDelete(job)}
         onStatusChange={handleStatusChange}
       />
 
