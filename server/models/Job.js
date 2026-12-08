@@ -25,7 +25,7 @@ const jobSchema = new mongoose.Schema(
     },
     Status: {
       type: String,
-      enum: ['Applied', 'Interviewing', 'Offer', 'Rejected'],
+      enum: ['Applied', 'Interview', 'Offered', 'Rejected'],
       default: 'Applied',
     },
     date: {

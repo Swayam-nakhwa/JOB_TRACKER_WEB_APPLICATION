@@ -104,7 +104,7 @@ router.put('/:id', async (req, res) => {
       const updatedJob = await Job.findOneAndUpdate(
         { _id: jobId, userId },
         { $set: updateFields },
-        { new: true }
+        { returnDocument: 'after', runValidators: true }
       )
       if (!updatedJob) {
         return res.status(404).json({ success: false, error: 'Job not found or unauthorized.' })
